@@ -59,7 +59,7 @@ function AccountPage() {
         <h1 className="mt-2 font-display text-3xl">{mode === "create" ? "Create a local account" : "Log in"}</h1>
         <>
             <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-              Accounts and care information stay in this browser; there is no server account or cross-device sync. Use Demo mode to keep exploring the existing Margaret demo.
+              Accounts, memories, voice recordings, and enrolled faces are stored in MongoDB so they persist across sessions. Use Demo mode to explore the Margaret demo.
             </p>
             <div className="mt-6 grid grid-cols-2 gap-2 rounded-xl bg-secondary p-1">
               <button type="button" onClick={() => setMode("create")} className={`min-h-11 rounded-lg ${mode === "create" ? "bg-card font-semibold shadow-sm" : ""}`}>Create account</button>

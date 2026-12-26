@@ -10,10 +10,47 @@ export type MemoryCategory =
   | "ROUTINE"
   | "IMPORTANT_EVENT"
   | "CONVERSATION_MEMORY"
+  | "VOICE_MEMORY"
   | "PHOTO_MEMORY"
   | "THERAPY_PROGRESS"
   | "YOGA_PROGRESS"
   | "SAFETY_EVENT";
+
+export type VoiceLog = {
+  id: string;
+  speaker: "patient" | "caregiver" | "companion";
+  transcript: string;
+  reply?: string;
+  agent?: string;
+  source: "voice" | "text";
+  extractedMemoriesCount: number;
+  extractedFactsCount: number;
+  timestamp: number;
+};
+
+export type StoredFace = {
+  id: string;
+  name: string;
+  relation: string;
+  initials: string;
+  hue: number;
+  facts: string[];
+  descriptor: number[];
+  descriptors?: number[][];
+  imageDataUrl: string;
+  visitCount: number;
+  lastSeen: number;
+  createdAt: number;
+};
+
+export type VitalReading = {
+  id: string;
+  heartRate?: number;
+  bloodPressure?: string;
+  mood?: string;
+  note?: string;
+  timestamp: number;
+};
 
 export type FamilyMember = {
   id: string;

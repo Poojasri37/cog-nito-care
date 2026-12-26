@@ -3,6 +3,7 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { streamText, type ModelMessage } from "ai";
 import { z } from "zod";
 import { apiCorsPreflight, withApiCors } from "@/lib/api-cors.server";
+import { getEnv } from "@/lib/env.server";
 
 const Body = z.object({
   messages: z
@@ -27,11 +28,57 @@ Speaking style (critical):
 - Never say "you already asked" or correct her harshly. Validate feelings first, then gently orient.
 - Do not assume or invent relationships, diagnoses, routines, or personal details not present in the retrieved context.
 - If the patient is confused or anxious: reassure them, use location and visitor details only when they are in context, and suggest a calming activity.
-- If she's looking for an object, tell her its usual place from memory.
+- If they are looking for an object, tell them its usual place from memory.
 - Weave in relevant memories naturally from the context. Never invent family facts not in context.
 
 Retrieved memory & context (JSON):
 ${JSON.stringify(context, null, 1)}`;
+}
+
+async function fallbackChatCompletion(
+  apiKey: string,
+  system: string,
+  messages: Array<{ role: "user" | "assistant"; text: string }>,
+): Promise<string | null> {
+  const candidates = [
+    getEnv("OPENROUTER_MODEL"),
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "google/gemma-4-31b-it:free",
+    "google/gemma-4-26b-a4b-it:free",
+  ].filter(Boolean) as string[];
+
+  for (const model of candidates) {
+    try {
+      const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+          "HTTP-Referer": getEnv("OPENROUTER_SITE_URL") ?? "http://localhost:8080",
+          "X-OpenRouter-Title": "CareCompanion",
+        },
+        body: JSON.stringify({
+          model,
+          messages: [
+            { role: "system", content: system },
+            ...messages.map((m) => ({ role: m.role, content: m.text })),
+          ],
+          max_tokens: 600,
+          temperature: 0.4,
+        }),
+      });
+      if (!res.ok) continue;
+      const data = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string | null } }>;
+      };
+      const text = data.choices?.[0]?.message?.content?.trim();
+      if (text) return text;
+    } catch {
+      // try next model
+    }
+  }
+  return null;
 }
 
 export const Route = createFileRoute("/api/companion")({
@@ -42,7 +89,7 @@ export const Route = createFileRoute("/api/companion")({
         const parsed = Body.safeParse(await request.json().catch(() => null));
         if (!parsed.success)
           return withApiCors(request, Response.json({ error: "Invalid request" }, { status: 400 }));
-        const apiKey = process.env["OPENROUTER_API_KEY"];
+        const apiKey = getEnv("OPENROUTER_API_KEY");
         if (!apiKey)
           return withApiCors(
             request,
@@ -52,11 +99,15 @@ export const Route = createFileRoute("/api/companion")({
             ),
           );
 
+        const sys = systemPrompt(parsed.data.context, parsed.data.agent);
+        const primaryModel =
+          getEnv("OPENROUTER_MODEL") ?? "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free";
+
         const provider = createOpenAI({
           baseURL: "https://openrouter.ai/api/v1",
           apiKey,
           headers: {
-            "HTTP-Referer": process.env["OPENROUTER_SITE_URL"] ?? "http://localhost:8080",
+            "HTTP-Referer": getEnv("OPENROUTER_SITE_URL") ?? "http://localhost:8080",
             "X-OpenRouter-Title": "CareCompanion",
           },
         });
@@ -64,28 +115,60 @@ export const Route = createFileRoute("/api/companion")({
           role: m.role,
           content: m.text,
         }));
-        let upstreamError: { status: number; message: string } | null = null;
-        const result = streamText({
-          model: provider.chat(process.env["OPENROUTER_MODEL"] ?? "openai/gpt-oss-20b:free"),
-          system: systemPrompt(parsed.data.context, parsed.data.agent),
-          messages,
-          abortSignal: request.signal,
-          onError: ({ error }) => {
-            const e = error as { statusCode?: number; message?: string };
-            upstreamError = { status: e.statusCode ?? 500, message: e.message ?? "AI error" };
-            console.error(error);
-          },
-        });
-        const res = result.toTextStreamResponse();
-        if (upstreamError)
+
+        try {
+          const result = streamText({
+            model: provider.chat(primaryModel),
+            system: sys,
+            messages,
+            maxOutputTokens: 600,
+            abortSignal: request.signal,
+          });
+
+          // Read first chunk to ensure stream actually emits text; otherwise fall back cleanly
+          const reader = result.textStream.getReader();
+          const first = await reader.read();
+          if (!first.done && first.value) {
+            const stream = new ReadableStream<Uint8Array>({
+              async start(controller) {
+                const enc = new TextEncoder();
+                controller.enqueue(enc.encode(first.value));
+                try {
+                  while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    if (value) controller.enqueue(enc.encode(value));
+                  }
+                } finally {
+                  controller.close();
+                }
+              },
+            });
+            return withApiCors(
+              request,
+              new Response(stream, {
+                headers: { "Content-Type": "text/plain; charset=utf-8" },
+              }),
+            );
+          }
+        } catch (err) {
+          console.warn("Primary streaming failed, trying fallback completion:", err);
+        }
+
+        const fallbackText = await fallbackChatCompletion(apiKey, sys, parsed.data.messages);
+        if (fallbackText) {
           return withApiCors(
             request,
-            Response.json(
-              { error: (upstreamError as { message: string }).message },
-              { status: (upstreamError as { status: number }).status },
-            ),
+            new Response(fallbackText, {
+              headers: { "Content-Type": "text/plain; charset=utf-8" },
+            }),
           );
-        return withApiCors(request, res);
+        }
+
+        return withApiCors(
+          request,
+          Response.json({ error: "OpenRouter could not generate a response right now." }, { status: 502 }),
+        );
       },
     },
   },

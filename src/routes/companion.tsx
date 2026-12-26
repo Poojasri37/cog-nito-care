@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { Camera, Gamepad2, Mic, MicOff, Volume2, VolumeX } from "lucide-react";
+import { Camera, Gamepad2, Mic, MicOff, Send, Volume2, VolumeX } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { buildContext, today, useCare } from "@/lib/care-store";
@@ -15,7 +15,7 @@ export const Route = createFileRoute("/companion")({
       {
         name: "description",
         content:
-          "Calm, high-contrast voice companion for Margaret with reassurance loops and memory-aware conversation.",
+          "Calm, high-contrast voice companion with real-time MongoDB memory storage and memory-aware conversation.",
       },
       { property: "og:title", content: "Patient Companion — CareCompanion AI" },
       {
@@ -51,8 +51,17 @@ type SpeechRecognitionLike = {
 };
 
 function Companion() {
-  const { state, addMessage, updateMessage, processUtterance, trace, takeMed, setShortTerm } =
-    useCare();
+  const {
+    state,
+    syncStatus,
+    addMessage,
+    updateMessage,
+    processUtteranceWithAI,
+    updateVoiceLogReply,
+    trace,
+    takeMed,
+    setShortTerm,
+  } = useCare();
   const { scenario } = Route.useSearch();
   const [busy, setBusy] = useState(false);
   const [voiceOn, setVoiceOn] = useState(true);
@@ -60,6 +69,7 @@ function Companion() {
   const [voiceStatus, setVoiceStatus] = useState("");
   const [liveTranscript, setLiveTranscript] = useState("");
   const [latestReply, setLatestReply] = useState("");
+  const [typedInput, setTypedInput] = useState("");
   const recRef = useRef<SpeechRecognitionLike | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -70,44 +80,57 @@ function Companion() {
     setShortTerm({ currentActivity: "companion" });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function send(text: string) {
+  async function send(text: string, source: "voice" | "text" = "voice") {
     const clean = text.trim();
     if (!clean || busy) return;
     setBusy(true);
-    setVoiceStatus("");
+    setVoiceStatus("Saving what you said to memory…");
     setLatestReply("");
-    trace("Input Processor", `Utterance received (${clean.length} chars)`);
+    setLiveTranscript(clean);
+    trace("Input Processor", `${source === "voice" ? "Voice" : "Text"} utterance (${clean.length} chars)`);
     addMessage("user", clean);
-    const res = processUtterance(clean);
-    const agent = routeIntent(clean, res.signals, state.profile.family);
+
+    const extraction = await processUtteranceWithAI(clean, source);
+    const agent = routeIntent(clean, extraction.signals, state.profile.family);
     trace("Intent Router", `Selected ${agent}`);
+
     const context = buildContext(state, clean);
     trace(
       "Memory Retriever",
       `${context.episodes.length} episodes, ${context.facts.length} facts retrieved`,
     );
+
     const history = [...msgs, { role: "user" as const, text: clean }]
       .slice(-12)
       .map((m) => ({ role: m.role, text: m.text }));
     const placeholder = addMessage("assistant", "");
-    await new Promise((r) => setTimeout(r, 600));
+
     const out = await streamCompanion({ messages: history, context, agent }, (full) => {
       updateMessage(placeholder.id, full);
       setLatestReply(full);
     });
+
     let reply = out.text;
     if (out.source === "fallback") {
-      reply = state.isDemo
-        ? mockReply(clean, agent)
-        : "I'm here with you. Thank you for telling me. What would you like to talk about?";
+      reply = mockReply(clean, agent, {
+        preferredName: state.profile.patient.preferredName,
+        home: state.profile.patient.home,
+        family: state.profile.family,
+        objects: state.profile.objects,
+      });
       updateMessage(placeholder.id, reply);
       setLatestReply(reply);
-      if (out.error)
-        setVoiceStatus(
-          "The online companion is unavailable. Check the server AI key configuration.",
-        );
-      trace("Response Generator", `Deterministic fallback used (${out.error ?? "offline"})`);
-    } else trace("Response Generator", "LLM response streamed");
+      trace("Response Generator", `Fallback used (${out.error ?? "offline"})`);
+    } else {
+      trace("Response Generator", "OpenRouter AI response streamed");
+    }
+
+    if (extraction.voiceLogId) {
+      updateVoiceLogReply(extraction.voiceLogId, reply, agent);
+    }
+    setVoiceStatus(
+      `Saved to MongoDB (${extraction.episodesCount} memory, ${extraction.factsCount} fact${extraction.factsCount === 1 ? "" : "s"})`,
+    );
     if (voiceOn) speak(reply);
     setBusy(false);
   }
@@ -115,7 +138,7 @@ function Companion() {
   useEffect(() => {
     if (scenario && SCENARIO_TEXT[scenario] && !ranScenario.current) {
       ranScenario.current = true;
-      setTimeout(() => send(SCENARIO_TEXT[scenario]), 500);
+      setTimeout(() => void send(SCENARIO_TEXT[scenario], "text"), 500);
     }
   }, [scenario]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -141,7 +164,7 @@ function Companion() {
     rec.lang = "en-GB";
     rec.interimResults = true;
     rec.continuous = true;
-    let finalTranscript = "";
+    let combinedTranscript = "";
     let recognitionFailed = false;
 
     rec.onresult = (event) => {
@@ -154,10 +177,11 @@ function Companion() {
         if (result.isFinal) finalParts.push(transcript);
         else interimParts.push(transcript);
       }
-      finalTranscript = finalParts.join(" ");
-      setLiveTranscript([finalTranscript, interimParts.join(" ")].filter(Boolean).join(" "));
+      combinedTranscript = [finalParts.join(" "), interimParts.join(" ")].filter(Boolean).join(" ").trim();
+      setLiveTranscript(combinedTranscript);
     };
     rec.onerror = (event) => {
+      if (event.error === "aborted") return;
       recognitionFailed = true;
       const messages: Record<string, string> = {
         "not-allowed":
@@ -175,9 +199,9 @@ function Companion() {
       recRef.current = null;
       setListening(false);
       if (recognitionFailed) return;
-      if (finalTranscript.trim()) {
-        setLiveTranscript(finalTranscript.trim());
-        void send(finalTranscript);
+      if (combinedTranscript.trim()) {
+        setLiveTranscript(combinedTranscript.trim());
+        void send(combinedTranscript, "voice");
       } else {
         setLiveTranscript("");
         setVoiceStatus("I didn't catch that. Please try speaking again.");
@@ -185,7 +209,7 @@ function Companion() {
     };
     recRef.current = rec;
     setLiveTranscript("");
-    setVoiceStatus("Listening — your words will appear here as you speak.");
+    setVoiceStatus("Listening — speak naturally, then tap the microphone again to save.");
     setListening(true);
     try {
       rec.start();
@@ -237,15 +261,12 @@ function Companion() {
         });
         const payload = (await res.json().catch(() => null)) as {
           text?: string;
-          note?: string;
           error?: string;
         } | null;
-        if (res.ok) {
-          if (payload?.text) {
-            setLiveTranscript(payload.text);
-            await send(payload.text);
-            return;
-          }
+        if (res.ok && payload?.text) {
+          setLiveTranscript(payload.text);
+          await send(payload.text, "voice");
+          return;
         }
         setVoiceStatus(
           payload?.error ?? "The audio transcription service could not process this recording.",
@@ -259,7 +280,7 @@ function Companion() {
     mediaStreamRef.current = stream;
     mediaRecorderRef.current = recorder;
     setListening(true);
-    setVoiceStatus("Listening. Your recording will be transcribed when you finish.");
+    setVoiceStatus("Listening. Your recording will be transcribed and saved when you finish.");
     recorder.start();
   }
 
@@ -285,7 +306,7 @@ function Companion() {
       return;
     }
     setVoiceStatus(
-      "Voice input is not supported here. Open this page in Chrome or Edge and allow microphone access.",
+      "Voice input is not supported here. Open this page in Chrome or Edge or type below.",
     );
   }
 
@@ -311,6 +332,16 @@ function Companion() {
             </h1>
           </div>
           <div className="flex items-center gap-3 pt-1">
+            <span
+              className={cn(
+                "hidden rounded-full px-2.5 py-1 text-xs font-semibold sm:inline-block",
+                syncStatus === "synced"
+                  ? "bg-emerald-500/15 text-emerald-700"
+                  : "bg-amber-500/15 text-amber-700",
+              )}
+            >
+              {syncStatus === "synced" ? "Memory synced" : syncStatus}
+            </span>
             <button
               type="button"
               onClick={() => {
@@ -323,6 +354,12 @@ function Companion() {
             >
               {voiceOn ? <Volume2 className="h-5 w-5" /> : <VolumeX className="h-5 w-5" />}
             </button>
+            <Link
+              to="/memory"
+              className="text-sm text-slate-600 underline underline-offset-4 hover:text-slate-900"
+            >
+              memories ({state.voiceLogs.length + state.episodes.length})
+            </Link>
             <Link
               to="/account"
               className="text-sm text-slate-500 underline underline-offset-4 hover:text-slate-800"
@@ -339,7 +376,7 @@ function Companion() {
             aria-atomic="true"
           >
             {liveTranscript && (
-              <p className="text-xl leading-relaxed text-slate-600 md:text-2xl">{liveTranscript}</p>
+              <p className="text-xl leading-relaxed text-slate-600 md:text-2xl">“{liveTranscript}”</p>
             )}
             {latestReply && (
               <p className="mt-4 text-2xl font-medium leading-relaxed text-slate-800 md:text-3xl">
@@ -347,7 +384,7 @@ function Companion() {
               </p>
             )}
             {!liveTranscript && !latestReply && !busy && (
-              <p className="text-xl text-slate-500">I'm here with you.</p>
+              <p className="text-xl text-slate-500">I'm here with you. Everything you share is remembered.</p>
             )}
             {busy && <p className="text-xl text-slate-500">I'm thinking of what to say…</p>}
           </section>
@@ -388,13 +425,64 @@ function Companion() {
             </Link>
           </div>
 
-          <p className="mt-4 min-h-7 text-center text-base text-slate-500 sm:mt-7" role="status">
+          <p className="mt-4 min-h-7 text-center text-base text-slate-500 sm:mt-6" role="status">
             {busy
               ? "Your companion is replying…"
               : listening
                 ? "Tap the microphone again when you're finished."
                 : voiceStatus || "Tap the microphone to talk. Tap again when you're finished."}
           </p>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!typedInput.trim() || busy) return;
+              const txt = typedInput.trim();
+              setTypedInput("");
+              void send(txt, "text");
+            }}
+            className="mt-4 flex w-full max-w-xl items-center gap-2 rounded-2xl bg-white/90 p-2 shadow-sm"
+          >
+            <input
+              value={typedInput}
+              onChange={(e) => setTypedInput(e.target.value)}
+              placeholder="Or type something to say and store in memory…"
+              className="flex-1 bg-transparent px-3 py-2 text-base text-slate-800 outline-none placeholder:text-slate-400"
+            />
+            <button
+              type="submit"
+              disabled={busy || !typedInput.trim()}
+              aria-label="Send message"
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#009b8d] px-4 text-sm font-semibold text-white disabled:opacity-40"
+            >
+              <Send className="h-4 w-4" /> Say
+            </button>
+          </form>
+
+          {state.voiceLogs.length > 0 && (
+            <div className="mt-5 w-full max-w-2xl rounded-2xl bg-white/75 p-4 shadow-sm">
+              <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <span>Recent spoken memories (stored in MongoDB)</span>
+                <Link to="/memory" className="text-[#009b8d] underline">
+                  See all
+                </Link>
+              </div>
+              <ul className="mt-2 space-y-1.5 text-sm text-slate-700">
+                {state.voiceLogs.slice(0, 3).map((v) => (
+                  <li key={v.id} className="rounded-xl bg-white px-3 py-2">
+                    <span className="text-xs text-slate-400">
+                      {new Date(v.timestamp).toLocaleTimeString("en-GB", {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}{" "}
+                      · {v.source}
+                    </span>{" "}
+                    <span className="font-medium">“{v.transcript}”</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </main>
 
         {nextMed && (

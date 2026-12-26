@@ -376,64 +376,191 @@ const POSES = [
   { name: "Relax", cue: "Rest your hands on your lap. Well done, Maggie.", sec: 15 },
 ];
 function Movement() {
-  const { addMovement } = useCare();
+  const { addMovement, state } = useCare();
   const [i, setI] = useState(-1);
   const [left, setLeft] = useState(0);
-  const [posture, setPosture] = useState(75);
+  const [cameraMotion, setCameraMotion] = useState<number | null>(null);
+  const [camActive, setCamActive] = useState(false);
   const done = useRef(0);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const prevRef = useRef<Uint8ClampedArray | null>(null);
+  const motionSamplesRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    return () => {
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
+
+  async function toggleCamera() {
+    if (camActive) {
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+      setCamActive(false);
+      setCameraMotion(null);
+      return;
+    }
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ video: { width: 320, height: 240 } });
+      streamRef.current = s;
+      if (videoRef.current) videoRef.current.srcObject = s;
+      setCamActive(true);
+    } catch {
+      toast.error("Camera not available; continuing with guided timer.");
+    }
+  }
+
   useEffect(() => {
     if (i < 0 || i >= POSES.length) return;
-    speak(POSES[i].cue);
+    const cue =
+      i === POSES.length - 1
+        ? `Rest your hands on your lap. Well done, ${state.profile.patient.preferredName || "friend"}.`
+        : POSES[i].cue;
+    speak(cue);
     setLeft(POSES[i].sec);
     const t = setInterval(() => {
-      setPosture(Math.round(70 + Math.random() * 25));
+      if (camActive && videoRef.current && canvasRef.current && videoRef.current.readyState >= 2) {
+        const ctx = canvasRef.current.getContext("2d", { willReadFrequently: true });
+        if (ctx) {
+          ctx.drawImage(videoRef.current, 0, 0, 48, 36);
+          const data = ctx.getImageData(0, 0, 48, 36).data;
+          let diff = 0;
+          if (prevRef.current) {
+            for (let k = 0; k < data.length; k += 4) diff += Math.abs(data[k] - prevRef.current[k]);
+          }
+          prevRef.current = new Uint8ClampedArray(data);
+          const score = Math.min(100, Math.max(50, Math.round(65 + Math.min(35, diff / 450))));
+          motionSamplesRef.current.push(score);
+          setCameraMotion(score);
+        }
+      }
       setLeft((l) => {
-        if (l <= 1) { clearInterval(t); done.current++; setI((x) => x + 1); return 0; }
+        if (l <= 1) {
+          clearInterval(t);
+          done.current++;
+          setI((x) => x + 1);
+          return 0;
+        }
         return l - 1;
       });
     }, 1000);
     return () => clearInterval(t);
-  }, [i]);
+  }, [i, camActive, state.profile.patient.preferredName]);
+
   useEffect(() => {
-    if (i === POSES.length) { addMovement({ routine: "Seated Morning Stretch", completed: done.current, total: POSES.length, postureScore: posture }); toast.success("Routine complete — lovely work!"); }
+    if (i === POSES.length) {
+      const avgScore = motionSamplesRef.current.length
+        ? Math.round(
+            motionSamplesRef.current.reduce((a, b) => a + b, 0) / motionSamplesRef.current.length,
+          )
+        : Math.round((done.current / POSES.length) * 100);
+      addMovement({
+        routine: "Seated Morning Stretch",
+        completed: done.current,
+        total: POSES.length,
+        postureScore: avgScore,
+      });
+      toast.success("Routine complete — saved to MongoDB!");
+    }
   }, [i]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const pose = POSES[i];
+  const completionPct = Math.round((done.current / POSES.length) * 100);
   return (
     <div className="grid gap-6 lg:grid-cols-[1fr_1fr]">
       <div className="rounded-2xl border border-border bg-card p-6">
-        <h2 className="text-2xl">Seated Morning Stretch</h2>
-        <p className="text-muted-foreground">Chair-based, low-impact. Stop anytime if anything feels uncomfortable.</p>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-2xl">Seated Morning Stretch</h2>
+          <button
+            onClick={() => void toggleCamera()}
+            className="rounded-xl border border-border px-3 py-1.5 text-xs font-semibold hover:bg-secondary"
+          >
+            {camActive ? "Stop motion cam" : "Track with camera"}
+          </button>
+        </div>
+        <p className="text-muted-foreground">
+          Chair-based, low-impact. Stop anytime if anything feels uncomfortable.
+        </p>
+        <video
+          ref={videoRef}
+          autoPlay
+          muted
+          playsInline
+          className={cn("mt-3 h-36 w-48 rounded-xl object-cover -scale-x-100", !camActive && "hidden")}
+        />
+        <canvas ref={canvasRef} width={48} height={36} className="hidden" />
         <ol className="mt-4 space-y-2">
           {POSES.map((p, idx) => (
-            <li key={p.name} className={cn("flex items-center gap-3 rounded-xl px-3 py-2 text-lg", idx === i ? "bg-primary text-primary-foreground" : idx < i ? "opacity-50 line-through" : "")}>
-              <span className="font-display">{idx + 1}</span>{p.name}
+            <li
+              key={p.name}
+              className={cn(
+                "flex items-center gap-3 rounded-xl px-3 py-2 text-lg",
+                idx === i ? "bg-primary text-primary-foreground" : idx < i ? "opacity-50 line-through" : "",
+              )}
+            >
+              <span className="font-display">{idx + 1}</span>
+              {p.name}
             </li>
           ))}
         </ol>
         {(i < 0 || i >= POSES.length) && (
-          <button onClick={() => { done.current = 0; setI(0); }} className="mt-4 min-h-14 rounded-xl bg-primary px-8 text-xl font-bold text-primary-foreground">{i < 0 ? "Begin" : "Do it again"}</button>
+          <button
+            onClick={() => {
+              done.current = 0;
+              motionSamplesRef.current = [];
+              setI(0);
+            }}
+            className="mt-4 min-h-14 rounded-xl bg-primary px-8 text-xl font-bold text-primary-foreground"
+          >
+            {i < 0 ? "Begin" : "Do it again"}
+          </button>
         )}
-        {i >= 0 && i < POSES.length && <button onClick={() => setI(POSES.length)} className="mt-4 min-h-12 rounded-xl border border-border px-6">Stop here</button>}
+        {i >= 0 && i < POSES.length && (
+          <button onClick={() => setI(POSES.length)} className="mt-4 min-h-12 rounded-xl border border-border px-6">
+            Stop here
+          </button>
+        )}
       </div>
       <div className="grid place-items-center rounded-2xl bg-secondary p-6 text-center">
         {pose ? (
           <div>
-            <svg viewBox="0 0 120 160" className="mx-auto h-48 text-primary" fill="none" stroke="currentColor" strokeWidth="6" strokeLinecap="round">
+            <svg
+              viewBox="0 0 120 160"
+              className="mx-auto h-48 text-primary"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="6"
+              strokeLinecap="round"
+            >
               <circle cx="60" cy="25" r="14" />
               <line x1="60" y1="40" x2="60" y2="95" />
-              <line x1="60" y1="55" x2={i === 3 ? 30 : 30} y2={i === 3 ? 20 : 80} className="transition-all" />
-              <line x1="60" y1="55" x2={i === 3 ? 90 : 90} y2={i === 3 ? 20 : 80} className="transition-all" />
-              <line x1="60" y1="95" x2="90" y2="100" /><line x1="90" y1="100" x2="90" y2={i === 5 ? 120 : 145} className="transition-all" />
-              <line x1="60" y1="95" x2="30" y2="100" /><line x1="30" y1="100" x2="30" y2="145" />
+              <line x1="60" y1="55" x2={30} y2={i === 3 ? 20 : 80} className="transition-all" />
+              <line x1="60" y1="55" x2={90} y2={i === 3 ? 20 : 80} className="transition-all" />
+              <line x1="60" y1="95" x2="90" y2="100" />
+              <line x1="90" y1="100" x2="90" y2={i === 5 ? 120 : 145} className="transition-all" />
+              <line x1="60" y1="95" x2="30" y2="100" />
+              <line x1="30" y1="100" x2="30" y2="145" />
               <line x1="20" y1="100" x2="100" y2="100" strokeWidth="3" className="text-muted-foreground" />
             </svg>
             <div className="mt-4 font-display text-3xl">{pose.name}</div>
-            <p className="mt-2 text-xl">{pose.cue}</p>
+            <p className="mt-2 text-xl">
+              {i === POSES.length - 1
+                ? `Rest your hands on your lap. Well done, ${state.profile.patient.preferredName || "friend"}.`
+                : pose.cue}
+            </p>
             <div className="mt-4 font-display text-5xl">{left}s</div>
-            <div className="mt-3 text-sm">Posture guidance: <b className={posture > 80 ? "text-success" : ""}>{posture > 80 ? "Lovely, upright posture" : "Try sitting a little taller"}</b> ({posture}%)</div>
+            <div className="mt-3 text-sm">
+              {cameraMotion !== null
+                ? `Live camera movement score: ${cameraMotion}%`
+                : `Routine progress: ${completionPct}% (${done.current}/${POSES.length} poses)`}
+            </div>
           </div>
         ) : (
-          <p className="text-xl text-muted-foreground">{i >= POSES.length ? "All done. Have a sip of water." : "Press Begin when you're comfortable in your chair."}</p>
+          <p className="text-xl text-muted-foreground">
+            {i >= POSES.length ? "All done. Have a sip of water." : "Press Begin when you're comfortable in your chair."}
+          </p>
         )}
       </div>
     </div>

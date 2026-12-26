@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { apiCorsPreflight, withApiCors } from "@/lib/api-cors.server";
+import { getEnv } from "@/lib/env.server";
 
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
 
@@ -31,7 +32,7 @@ export const Route = createFileRoute("/api/voice/transcribe")({
           );
         }
 
-        const apiKey = process.env["OPENROUTER_API_KEY"];
+        const apiKey = getEnv("OPENROUTER_API_KEY");
         if (!apiKey) {
           return withApiCors(
             request,
@@ -46,76 +47,88 @@ export const Route = createFileRoute("/api/voice/transcribe")({
           );
         }
 
-        const audioFormat = (file.type.split("/")[1] ?? "webm").split(";")[0];
-        const upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${apiKey}`,
-            "Content-Type": "application/json",
-            "HTTP-Referer": process.env["OPENROUTER_SITE_URL"] ?? "http://localhost:8080",
-            "X-OpenRouter-Title": "CareCompanion voice transcription",
-          },
-          body: JSON.stringify({
-            model: process.env["OPENROUTER_AUDIO_MODEL"] ?? "google/gemini-2.5-flash",
-            messages: [
-              {
-                role: "user",
-                content: [
-                  {
-                    type: "text",
-                    text: "Transcribe the spoken words exactly. Return only the transcription, with no commentary.",
-                  },
-                  {
-                    type: "input_audio",
-                    input_audio: {
-                      data: Buffer.from(await file.arrayBuffer()).toString("base64"),
-                      format: audioFormat,
-                    },
-                  },
-                ],
-              },
-            ],
-            stream: false,
-          }),
-        });
+        const rawFmt = (file.type.split("/")[1] ?? "webm").split(";")[0].toLowerCase();
+        const audioFormat = rawFmt === "mpeg" ? "mp3" : rawFmt || "webm";
+        const base64Audio = Buffer.from(await file.arrayBuffer()).toString("base64");
+        const audioModels = [
+          getEnv("OPENROUTER_AUDIO_MODEL"),
+          "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+        ].filter(Boolean) as string[];
 
-        if (!upstream.ok) {
-          const details = await upstream.text();
-          console.error(
-            `OpenRouter transcription failed (${upstream.status}): ${details.slice(0, 1000)}`,
-          );
-          return withApiCors(
-            request,
-            Response.json(
-              {
-                error: "The audio transcription service could not process this recording.",
-                fallback: "browser-speech-recognition",
-              },
-              { status: 502 },
-            ),
-          );
+        let text = "";
+        let lastStatus = 502;
+        for (const model of audioModels) {
+          const upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${apiKey}`,
+              "Content-Type": "application/json",
+              "HTTP-Referer": getEnv("OPENROUTER_SITE_URL") ?? "http://localhost:8080",
+              "X-OpenRouter-Title": "CareCompanion voice transcription",
+            },
+            body: JSON.stringify({
+              model,
+              messages: [
+                {
+                  role: "user",
+                  content: [
+                    {
+                      type: "text",
+                      text: "Transcribe the spoken words exactly. Return only the transcription, with no commentary.",
+                    },
+                    {
+                      type: "input_audio",
+                      input_audio: {
+                        data: base64Audio,
+                        format: audioFormat,
+                      },
+                    },
+                  ],
+                },
+              ],
+              max_tokens: 500,
+              stream: false,
+            }),
+          });
+
+          lastStatus = upstream.status;
+          if (!upstream.ok) {
+            const details = await upstream.text();
+            console.error(
+              `OpenRouter transcription failed on ${model} (${upstream.status}): ${details.slice(0, 600)}`,
+            );
+            continue;
+          }
+
+          const response = (await upstream.json()) as {
+            choices?: Array<{
+              message?: { content?: string | Array<{ type?: string; text?: string }> };
+            }>;
+          };
+          const content = response.choices?.[0]?.message?.content;
+          text =
+            typeof content === "string"
+              ? content.trim()
+              : Array.isArray(content)
+                ? content
+                    .map((part) => part.text ?? "")
+                    .join(" ")
+                    .trim()
+                : "";
+          if (text) break;
         }
 
-        const response = (await upstream.json()) as {
-          choices?: Array<{
-            message?: { content?: string | Array<{ type?: string; text?: string }> };
-          }>;
-        };
-        const content = response.choices?.[0]?.message?.content;
-        const text =
-          typeof content === "string"
-            ? content.trim()
-            : Array.isArray(content)
-              ? content
-                  .map((part) => part.text ?? "")
-                  .join(" ")
-                  .trim()
-              : "";
         if (!text) {
           return withApiCors(
             request,
             Response.json(
-              { error: "The transcription service returned no speech text." },
+              {
+                error:
+                  lastStatus === 402
+                    ? "OpenRouter audio transcription requires credits for this audio format. Please use Chrome/Edge speech recognition."
+                    : "The transcription service could not process this recording.",
+                fallback: "browser-speech-recognition",
+              },
               { status: 502 },
             ),
           );

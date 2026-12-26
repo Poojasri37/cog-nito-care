@@ -18,7 +18,7 @@ const LOOP = ["Observe", "Understand context", "Retrieve memory", "Reason", "Sel
 
 const SCENARIOS = [
   { to: "/companion", q: "where-am-i", title: "Afternoon disorientation", body: "Maggie asks where she is. Companion reassures, orients, and alerts the caregiver.", icon: HeartHandshake },
-  { to: "/perception", q: "sarah", title: "Daughter arrives", body: "Camera recognises Sarah; memory of last Sunday is surfaced to Maggie.", icon: Eye },
+  { to: "/perception", q: "", title: "Live face recognition", body: "Open the real-time camera to capture, store, and recognise visitors automatically.", icon: Eye },
   { to: "/companion", q: "glasses", title: "Lost glasses", body: "Maggie can't find her glasses. Object memory guides her to the bedside table.", icon: Camera },
   { to: "/therapy", q: "", title: "Reminiscence session", body: "Wedding & Cornwall photos prompt gentle recall; responses become memories.", icon: Gamepad2 },
 ] as const;

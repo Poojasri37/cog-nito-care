@@ -16,7 +16,13 @@ import { Route as CompanionRouteImport } from './routes/companion'
 import { Route as MemoryRouteImport } from './routes/memory'
 import { Route as PerceptionRouteImport } from './routes/perception'
 import { Route as TherapyRouteImport } from './routes/therapy'
+import { Route as ApiAccountsRouteImport } from './routes/api/accounts'
 import { Route as ApiCompanionRouteImport } from './routes/api/companion'
+import { Route as ApiFacesRouteImport } from './routes/api/faces'
+import { Route as ApiHealthRouteImport } from './routes/api/health'
+import { Route as ApiStateRouteImport } from './routes/api/state'
+import { Route as ApiMemoryExtractRouteImport } from './routes/api/memory/extract'
+import { Route as ApiVisionAnalyzeRouteImport } from './routes/api/vision/analyze'
 import { Route as ApiVoiceTranscribeRouteImport } from './routes/api/voice/transcribe'
 
 const IndexRoute = IndexRouteImport.update({
@@ -54,9 +60,39 @@ const TherapyRoute = TherapyRouteImport.update({
   path: '/therapy',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiAccountsRoute = ApiAccountsRouteImport.update({
+  id: '/api/accounts',
+  path: '/api/accounts',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiCompanionRoute = ApiCompanionRouteImport.update({
   id: '/api/companion',
   path: '/api/companion',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiFacesRoute = ApiFacesRouteImport.update({
+  id: '/api/faces',
+  path: '/api/faces',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiHealthRoute = ApiHealthRouteImport.update({
+  id: '/api/health',
+  path: '/api/health',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiStateRoute = ApiStateRouteImport.update({
+  id: '/api/state',
+  path: '/api/state',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMemoryExtractRoute = ApiMemoryExtractRouteImport.update({
+  id: '/api/memory/extract',
+  path: '/api/memory/extract',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiVisionAnalyzeRoute = ApiVisionAnalyzeRouteImport.update({
+  id: '/api/vision/analyze',
+  path: '/api/vision/analyze',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiVoiceTranscribeRoute = ApiVoiceTranscribeRouteImport.update({
@@ -73,7 +109,13 @@ export interface FileRoutesByFullPath {
   '/memory': typeof MemoryRoute
   '/perception': typeof PerceptionRoute
   '/therapy': typeof TherapyRoute
+  '/api/accounts': typeof ApiAccountsRoute
   '/api/companion': typeof ApiCompanionRoute
+  '/api/faces': typeof ApiFacesRoute
+  '/api/health': typeof ApiHealthRoute
+  '/api/state': typeof ApiStateRoute
+  '/api/memory/extract': typeof ApiMemoryExtractRoute
+  '/api/vision/analyze': typeof ApiVisionAnalyzeRoute
   '/api/voice/transcribe': typeof ApiVoiceTranscribeRoute
 }
 export interface FileRoutesByTo {
@@ -84,7 +126,13 @@ export interface FileRoutesByTo {
   '/memory': typeof MemoryRoute
   '/perception': typeof PerceptionRoute
   '/therapy': typeof TherapyRoute
+  '/api/accounts': typeof ApiAccountsRoute
   '/api/companion': typeof ApiCompanionRoute
+  '/api/faces': typeof ApiFacesRoute
+  '/api/health': typeof ApiHealthRoute
+  '/api/state': typeof ApiStateRoute
+  '/api/memory/extract': typeof ApiMemoryExtractRoute
+  '/api/vision/analyze': typeof ApiVisionAnalyzeRoute
   '/api/voice/transcribe': typeof ApiVoiceTranscribeRoute
 }
 export interface FileRoutesById {
@@ -96,7 +144,13 @@ export interface FileRoutesById {
   '/memory': typeof MemoryRoute
   '/perception': typeof PerceptionRoute
   '/therapy': typeof TherapyRoute
+  '/api/accounts': typeof ApiAccountsRoute
   '/api/companion': typeof ApiCompanionRoute
+  '/api/faces': typeof ApiFacesRoute
+  '/api/health': typeof ApiHealthRoute
+  '/api/state': typeof ApiStateRoute
+  '/api/memory/extract': typeof ApiMemoryExtractRoute
+  '/api/vision/analyze': typeof ApiVisionAnalyzeRoute
   '/api/voice/transcribe': typeof ApiVoiceTranscribeRoute
 }
 export interface FileRouteTypes {
@@ -109,7 +163,13 @@ export interface FileRouteTypes {
     | '/memory'
     | '/perception'
     | '/therapy'
+    | '/api/accounts'
     | '/api/companion'
+    | '/api/faces'
+    | '/api/health'
+    | '/api/state'
+    | '/api/memory/extract'
+    | '/api/vision/analyze'
     | '/api/voice/transcribe'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -120,7 +180,13 @@ export interface FileRouteTypes {
     | '/memory'
     | '/perception'
     | '/therapy'
+    | '/api/accounts'
     | '/api/companion'
+    | '/api/faces'
+    | '/api/health'
+    | '/api/state'
+    | '/api/memory/extract'
+    | '/api/vision/analyze'
     | '/api/voice/transcribe'
   id:
     | '__root__'
@@ -131,7 +197,13 @@ export interface FileRouteTypes {
     | '/memory'
     | '/perception'
     | '/therapy'
+    | '/api/accounts'
     | '/api/companion'
+    | '/api/faces'
+    | '/api/health'
+    | '/api/state'
+    | '/api/memory/extract'
+    | '/api/vision/analyze'
     | '/api/voice/transcribe'
   fileRoutesById: FileRoutesById
 }
@@ -143,7 +215,13 @@ export interface RootRouteChildren {
   MemoryRoute: typeof MemoryRoute
   PerceptionRoute: typeof PerceptionRoute
   TherapyRoute: typeof TherapyRoute
+  ApiAccountsRoute: typeof ApiAccountsRoute
   ApiCompanionRoute: typeof ApiCompanionRoute
+  ApiFacesRoute: typeof ApiFacesRoute
+  ApiHealthRoute: typeof ApiHealthRoute
+  ApiStateRoute: typeof ApiStateRoute
+  ApiMemoryExtractRoute: typeof ApiMemoryExtractRoute
+  ApiVisionAnalyzeRoute: typeof ApiVisionAnalyzeRoute
   ApiVoiceTranscribeRoute: typeof ApiVoiceTranscribeRoute
 }
 
@@ -198,11 +276,53 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TherapyRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/accounts': {
+      id: '/api/accounts'
+      path: '/api/accounts'
+      fullPath: '/api/accounts'
+      preLoaderRoute: typeof ApiAccountsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/companion': {
       id: '/api/companion'
       path: '/api/companion'
       fullPath: '/api/companion'
       preLoaderRoute: typeof ApiCompanionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/faces': {
+      id: '/api/faces'
+      path: '/api/faces'
+      fullPath: '/api/faces'
+      preLoaderRoute: typeof ApiFacesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/health': {
+      id: '/api/health'
+      path: '/api/health'
+      fullPath: '/api/health'
+      preLoaderRoute: typeof ApiHealthRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/state': {
+      id: '/api/state'
+      path: '/api/state'
+      fullPath: '/api/state'
+      preLoaderRoute: typeof ApiStateRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/memory/extract': {
+      id: '/api/memory/extract'
+      path: '/api/memory/extract'
+      fullPath: '/api/memory/extract'
+      preLoaderRoute: typeof ApiMemoryExtractRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/vision/analyze': {
+      id: '/api/vision/analyze'
+      path: '/api/vision/analyze'
+      fullPath: '/api/vision/analyze'
+      preLoaderRoute: typeof ApiVisionAnalyzeRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/voice/transcribe': {
@@ -223,7 +343,13 @@ const rootRouteChildren: RootRouteChildren = {
   MemoryRoute: MemoryRoute,
   PerceptionRoute: PerceptionRoute,
   TherapyRoute: TherapyRoute,
+  ApiAccountsRoute: ApiAccountsRoute,
   ApiCompanionRoute: ApiCompanionRoute,
+  ApiFacesRoute: ApiFacesRoute,
+  ApiHealthRoute: ApiHealthRoute,
+  ApiStateRoute: ApiStateRoute,
+  ApiMemoryExtractRoute: ApiMemoryExtractRoute,
+  ApiVisionAnalyzeRoute: ApiVisionAnalyzeRoute,
   ApiVoiceTranscribeRoute: ApiVoiceTranscribeRoute,
 }
 export const routeTree = rootRouteImport
